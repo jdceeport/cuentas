@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-<script>/*build:1797015476*/(function(){try{var B="1797015476";fetch(location.pathname,{cache:"no-cache"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/\/\*build:(\d+)\*\//);if(m&&m[1]!==B&&sessionStorage.getItem("mc_rec")!==m[1]){sessionStorage.setItem("mc_rec",m[1]);location.reload()}}).catch(function(){})}catch(e){}})();</script>
+<script>/*build:1797240553*/(function(){try{var B="1797240553";fetch(location.pathname,{cache:"no-cache"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/\/\*build:(\d+)\*\//);if(m&&m[1]!==B&&sessionStorage.getItem("mc_rec")!==m[1]){sessionStorage.setItem("mc_rec",m[1]);location.reload()}}).catch(function(){})}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -88,6 +88,19 @@ table.t tr.tot td{font-weight:700;border-top:2px solid var(--bd)}
 .seg button.on.g{background:var(--rojo)}
 /* Búsqueda: lo que escribes, en amarillo · el elegido con las flechas, en azul claro con raya a la izquierda */
 mark{background:#fde68a;color:inherit;border-radius:3px;padding:0 1px}
+.bq{position:relative;display:flex;gap:6px;align-items:center;margin-bottom:8px}.bq input{flex:1;min-width:0}
+.bq .bqb{flex:none;width:40px;height:40px;border:1px solid var(--bd);background:#fff;border-radius:10px;font-weight:800;font-size:16px;cursor:pointer;color:var(--mu);padding:0}
+.bq .bqb.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.bq .bqx{font-weight:400}
+.qrec{position:absolute;left:0;right:0;top:100%;margin-top:4px;z-index:55;background:#fff;border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.12);padding:6px;display:none}
+.qrec.on{display:block}
+.qrec .qrt{font-size:12px;color:var(--mu);padding:2px 8px 4px}
+.qrec .qri{display:flex;align-items:center;gap:6px;border-radius:8px}
+.qrec .qri:hover{background:#ecfdf5}
+.qrec .qri button{background:none;border:0;cursor:pointer;text-align:left;padding:8px;font:inherit;color:inherit;width:auto}
+.qrec .qri .qrq{flex:1}
+.qrec .qri .qrx{color:#94a3b8;padding:6px 10px}
+.grb{font-size:13px;font-weight:700;color:var(--tx);margin:12px 2px 0;padding-top:8px;border-top:1px dashed var(--bd)}.grb.pri{border-top:0;padding-top:0;margin-top:6px}
 .it{scroll-margin-top:calc(var(--hb,0px) + 12px);scroll-margin-bottom:90px}
 .it.sel{background:#eff6ff;box-shadow:inset 4px 0 0 var(--azul);border-radius:8px;padding-left:10px}
 /* Cabecera fija de Recibos: se queda pegada debajo de la barra verde al hacer scroll */
@@ -546,19 +559,42 @@ function filtrarMovs() {
   if (FM.quien) l = l.filter(m => (m.quien || 'Familia') === FM.quien);
   if (FM.pago) l = l.filter(m => pagoMov(m) === FM.pago);
   if (FM.pa) l = l.filter(m => norm(pagadoMov(m)) === norm(FM.pa));
-  /* Cada palabra que escribas tiene que aparecer (en cualquier orden, sin importar tildes ni mayúsculas) */
-  const ws = palabrasBusq(FM.q);
-  if (ws.length) l = l.filter(m => { const t = norm([m.concepto, m.categoria, m.notas, m.cuenta, m.quien, pagoMov(m), pagadoMov(m), m.banco, String(m.importe).replace('.', ',')].join(' ')); return ws.every(w => t.indexOf(w) >= 0); });
-  return l.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || String(b.creado).localeCompare(String(a.creado)));
+  const porFecha = (a, b) => String(b.fecha).localeCompare(String(a.fecha)) || String(b.creado).localeCompare(String(a.creado));
+  /* 🔎 Búsqueda (sin importar tildes ni mayúsculas): salen los que tienen alguna palabra; primero los que las tienen TODAS.
+     "frase exacta" entre comillas, -palabra para quitar, y t: delante (o el botón T) para mirar solo el concepto */
+  const P = partesBusq(FM.q);
+  if (P.si.length || P.no.length) {
+    l = l.filter(m => {
+      const t = txtBusqMov(m, P.tit);
+      if (P.no.some(w => t.indexOf(w) >= 0)) return false;
+      const n = P.si.filter(w => t.indexOf(w) >= 0).length, c = norm(m.concepto), nc = P.si.filter(w => c.indexOf(w) >= 0).length;
+      BQM.set(m, { n: n, todas: n === P.si.length, c: nc });
+      return !P.si.length || n > 0;
+    });
+    /* orden: con todas las palabras → dentro, primero los que las tienen en el concepto → los más recientes */
+    const B = m => BQM.get(m);
+    return l.sort((a, b) => (B(b).todas - B(a).todas) || (B(b).n - B(a).n) || (B(b).c - B(a).c) || porFecha(a, b));
+  }
+  return l.sort(porFecha);
+}
+let BQM = new WeakMap();   // cómo encaja cada movimiento con la búsqueda (sin tocar el movimiento)
+/* Dónde se busca: todo el movimiento, o solo el concepto («solo títulos») */
+function txtBusqMov(m, soloConcepto) {
+  if (soloConcepto) return norm(m.concepto);
+  return norm([m.concepto, m.categoria, m.notas, m.cuenta, m.quien, pagoMov(m), pagadoMov(m), m.banco, String(m.importe).replace('.', ',')].join(' '));
 }
 function vMovs() {
   if (FM.mes === undefined) FM.mes = MES;
   HLW = palabrasBusq(FM.q); SELM = -1;
-  const l = filtrarMovs(), t = totales(l);
+  const l = filtrarMovs(), PB = partesBusq(FM.q), dos = PB.si.length > 1 && l.some(m => !BQM.get(m).todas);
+  const lt = dos ? l.filter(m => BQM.get(m).todas) : l, t = totales(lt);   // con dos grupos, los totales son los de «con todas»
+  const qTit = Q_TIT_RE.test(FM.q || '');
   const meses = [...new Set(D.Movimientos.map(m => String(m.fecha).slice(0, 7)))].filter(Boolean).sort().reverse();
   const anios = [...new Set(meses.map(m => m.slice(0, 4)))];
   let h = `<div class="row wrap" style="margin-bottom:10px"><button class="btn ac" onclick="formMov(null,'Gasto')">− Gasto</button><button class="btn" onclick="formMov(null,'Ingreso')">+ Ingreso</button><button class="btn" onclick="abrirImport()">⬆️ Importar extracto</button></div>
-  <input id="busq" placeholder="🔍 Buscar: Mercadona, gasolina, 45,90..." value="${esc(FM.q)}" oninput="buscaMov(this)" onkeydown="teclaMov(event)" autocomplete="off" enterkeyhint="search" style="margin-bottom:8px">
+  <div class="bq"><input id="busq" placeholder="🔍 Buscar: Mercadona, gasolina, 45,90..." value="${esc(FM.q)}" oninput="buscaMov(this)" onkeydown="teclaMov(event)" onfocus="qRecPinta()" onclick="qRecPinta()" onblur="qRecApunta(this.value);setTimeout(qRecPinta,150)" autocomplete="off" enterkeyhint="search">
+  <button id="bqT" class="bqb${qTit ? ' on' : ''}" aria-pressed="${qTit}" title="Solo títulos: buscar solo en el concepto (o escribe t: delante)" onclick="qTitBoton()">T</button>${FM.q ? '<button class="bqb bqx" title="Borrar la búsqueda" onclick="qBorra()">✕</button>' : ''}
+  <div id="qrec" class="qrec" onmousedown="event.preventDefault()" onclick="qRecClic(event)"></div></div>
   <div class="row" style="margin-bottom:8px;gap:6px"><select onchange="FM.mes=this.value;render()"><option value="">Todas las fechas</option>${anios.map(a => `<option value="${a}" ${FM.mes === a ? 'selected' : ''}>Año ${a}</option>`).join('')}${meses.map(m => `<option value="${m}" ${FM.mes === m ? 'selected' : ''}>${nomMes(m)}</option>`).join('')}</select>
   <select onchange="FM.cat=this.value;render()"><option value="">Todas las categorías</option>${cats().map(c => `<option ${FM.cat === c.nombre ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></div>
   <div class="row" style="margin-bottom:8px;gap:6px"><select onchange="FM.cuenta=this.value;render()"><option value="">Todas las cuentas</option>${cuentas().map(c => `<option ${FM.cuenta === c.nombre ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>
@@ -566,10 +602,11 @@ function vMovs() {
   <select onchange="FM.pago=this.value;render()"><option value="">Todas las formas de pago</option>${PAGOS.map(p => `<option value="${p[0]}" ${FM.pago === p[0] ? 'selected' : ''}>${p[1]} ${p[0]}</option>`).join('')}</select></div>
   <div class="row" style="margin-bottom:8px;gap:6px"><select onchange="FM.pa=this.value;render()"><option value="">👤 Pagado a: todos</option>${listaPagados(2).map(p => `<option ${norm(FM.pa) === norm(p) ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
   <div class="chips">${[['todos', 'Todos'], ['g', '💸 Gastos'], ['i', '💰 Ingresos'], ['re', '↩️ Reembolsos'], ['tr', '↔ Traspasos'], ['sincat', '⚠️ Sin categoría']].map(c => `<button class="chip ${FM.tipo === c[0] ? 'on' : ''}" onclick="FM.tipo='${c[0]}';render()">${c[1]}</button>`).join('')}${FM.cat || FM.cuenta || FM.quien || FM.pago || FM.pa || FM.q ? `<button class="chip" onclick="FM=Object.assign(FM,{cat:'',cuenta:'',quien:'',pago:'',pa:'',q:''});render()">✕ Quitar filtros</button>` : ''}</div>
-  <div class="card"><div class="row sp mut" style="margin-bottom:4px"><span>${l.length} movimientos</span><span><span class="pos">${eur(t.i)}</span> · <span class="neg">${eur(-t.g)}</span></span></div>`;
+  <div class="card"><div class="row sp mut" style="margin-bottom:4px"><span>${dos ? lt.length + ' con todas las palabras · ' + (l.length - lt.length) + ' con alguna' : l.length + (l.length === 1 ? ' movimiento' : ' movimientos')}${PB.tit ? ' · 🔤 solo en el concepto' : ''}</span><span><span class="pos">${eur(t.i)}</span> · <span class="neg">${eur(-t.g)}</span></span></div>`;
   if (!l.length) h += '<div class="vacio">No hay movimientos con estos filtros.</div>';
-  let dia = '';
+  let dia = '', gr = '';
   l.slice(0, 400).forEach(m => {
+    if (dos) { const g = BQM.get(m).todas ? '🎯 Con todas las palabras' : '🔹 Solo con alguna palabra'; if (g !== gr) { h += `<div class="grb${gr ? '' : ' pri'}">${g}</div>`; gr = g; dia = ''; } }
     if (m.fecha !== dia) { dia = m.fecha; const d = new Date(dia + 'T12:00:00'); h += `<div class="dia">${isNaN(d) ? '' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</div>`; }
     h += filaMov(m);
   });
@@ -586,11 +623,29 @@ function filaMov(m) {
 /* ---------- 🔍 Búsqueda de movimientos: resaltado en amarillo y teclado ---------- */
 /* Palabras de relleno: no filtran ni se marcan (para que no se llene todo de amarillo) */
 const STOP_B = { a: 1, al: 1, con: 1, de: 1, del: 1, e: 1, el: 1, en: 1, la: 1, las: 1, lo: 1, los: 1, o: 1, para: 1, por: 1, que: 1, se: 1, su: 1, u: 1, un: 1, una: 1, y: 1 };
-function palabrasBusq(q) {
-  const t = norm(q).trim(); if (!t) return [];
-  const ws = [...new Set(t.split(/\s+/).filter(w => w && !STOP_B[w]))];
-  return ws.length ? ws : [t];
+const Q_TIT_RE = /^\s*t:\s*/i;
+/* 🔎 Cómo se escribe una búsqueda: t: delante = solo en el concepto; palabras sueltas; "frase exacta" entre comillas;
+   -palabra (o -"frase") quita lo que la tenga. Un menos delante de un número sigue buscando el importe (-45 = gastos de 45 €).
+   Devuelve { si: [...], no: [...], tit } en minúsculas y sin tildes */
+function partesBusq(q) {
+  const r = { si: [], no: [], tit: false }, re = /(-?)"([^"]*)"?|(\S+)/g;
+  q = String(q || '');
+  if (Q_TIT_RE.test(q)) { r.tit = true; q = q.replace(Q_TIT_RE, ''); }
+  let m;
+  while ((m = re.exec(q))) {
+    let neg = !!m[1]; const fr = m[2] !== undefined; let w = fr ? m[2] : m[3];
+    if (!fr && w.length > 1 && w[0] === '-' && !/[\d.,]/.test(w[1])) { neg = true; w = w.slice(1); }
+    w = norm(w.replace(/"/g, '')).replace(/\s+/g, ' ').trim(); if (!w || w === '-') continue;
+    (neg ? r.no : r.si).push(w);
+  }
+  /* las palabras de relleno (de, la, en…) no cuentan si hay otras; las frases entre comillas siempre cuentan */
+  const fr = new Set(); q.replace(/"([^"]*)"?/g, (a, x) => { fr.add(norm(x).replace(/\s+/g, ' ').trim()); return a; });
+  const l = r.si.filter(w => fr.has(w) || !STOP_B[w]);
+  r.si = [...new Set(l.length ? l : r.si)]; r.no = [...new Set(r.no)];
+  return r;
 }
+/* lo que se marca en amarillo: lo buscado, no lo que se quita con - */
+function palabrasBusq(q) { return partesBusq(q).si; }
 let HLW = [], SELM = -1;
 /* Marca en amarillo las palabras buscadas: «cafe» marca «Café» */
 function hl(t, ws) {
@@ -608,8 +663,43 @@ function hl(t, ws) {
 function focoBusq() { const x = $('#busq'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }
 function buscaMov(inp) {
   FM.q = inp.value; SELM = -1;
+  qTitSync(); qRecPinta();
   clearTimeout(window._b);
   window._b = setTimeout(() => { window._b = null; render(); focoBusq(); }, 250);
+  clearTimeout(QREC_T); const v = inp.value; QREC_T = setTimeout(() => qRecApunta(v), 1500);
+}
+/* 🔤 Solo títulos: el botón T y escribir «t:» delante son lo mismo (el botón pone o quita el «t:» del cuadro) */
+function qTitSync() { const b = $('#bqT'), x = $('#busq'); if (!b || !x) return; const on = Q_TIT_RE.test(x.value); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+function qTitBoton() {
+  const x = $('#busq'); if (!x) return;
+  const v = x.value; x.value = Q_TIT_RE.test(v) ? v.replace(Q_TIT_RE, '') : 't:' + v.replace(/^\s+/, '');
+  FM.q = x.value; SELM = -1; clearTimeout(window._b); window._b = null; render(); focoBusq();
+}
+function qBorra() { FM.q = ''; SELM = -1; clearTimeout(window._b); window._b = null; render(); focoBusq(); }
+/* 🕘 Búsquedas recientes: al pinchar en el buscador vacío salen las 5 últimas (se guardan en este dispositivo) */
+const QREC_K = 'mc_busq_recientes'; let QREC_T = null;
+function qRecientes() { try { return JSON.parse(localStorage.getItem(QREC_K) || '[]').filter(x => typeof x === 'string' && x.trim()); } catch (e) { return []; } }
+function qRecGuarda(L) { try { localStorage.setItem(QREC_K, JSON.stringify(L.slice(0, 5))); } catch (e) {} }
+function qRecApunta(v) {
+  v = String(v || '').replace(/\s+/g, ' ').trim(); if (norm(v).length < 2) return;
+  const P = partesBusq(v); if (!P.si.length && !P.no.length) return;   // «t:» solo no es una búsqueda
+  let L = qRecientes(); const u = L[0] && norm(L[0]), n = norm(v);
+  if (u && (n.indexOf(u) === 0 || u.indexOf(n) === 0)) L.shift();   // seguías escribiendo la misma búsqueda: se queda la última versión
+  L = L.filter(x => norm(x) !== n); L.unshift(v); qRecGuarda(L);
+}
+function qRecPinta() {
+  const box = $('#qrec'), x = $('#busq'); if (!box || !x) return;
+  const L = qRecientes();
+  if (x.value.trim() || !L.length || document.activeElement !== x) { box.className = 'qrec'; box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="qrt">🕘 Búsquedas recientes</div>' + L.map((q, i) => `<div class="qri"><button class="qrq" data-qr="${i}">🔎 ${esc(q)}</button><button class="qrx" data-qrx="${i}" title="Quitar de recientes">✕</button></div>`).join('');
+  box.className = 'qrec on';
+}
+function qRecClic(e) {
+  const b = e.target.closest('[data-qr],[data-qrx]'); if (!b) return; e.stopPropagation();
+  const L = qRecientes();
+  if (b.dataset.qrx !== undefined) { L.splice(+b.dataset.qrx, 1); qRecGuarda(L); qRecPinta(); return; }
+  const v = L[+b.dataset.qr]; if (!v) return;
+  FM.q = v; qRecApunta(v); SELM = -1; clearTimeout(window._b); window._b = null; render(); focoBusq();
 }
 /* Si quedaba una búsqueda por aplicar (escribiste muy rápido), se aplica ya */
 function aplicarBusq() { if (window._b) { clearTimeout(window._b); window._b = null; render(); focoBusq(); } }
@@ -627,11 +717,12 @@ function teclaMov(e) {
     SELM = k === 'ArrowDown' ? Math.min(F.length - 1, SELM + 1) : Math.max(0, SELM - 1);
     marcarSel();
   } else if (k === 'Enter') {
-    e.preventDefault(); aplicarBusq();
+    e.preventDefault(); aplicarBusq(); qRecApunta(FM.q);
     const F = filasBusq(), f = F[SELM] || (F.length === 1 ? F[0] : null);
     if (f) { e.target.blur(); formMov(f.dataset.id); }
   } else if (k === 'Escape') {
     e.preventDefault();
+    const qr = $('#qrec'); if (qr && qr.classList.contains('on')) { qr.className = 'qrec'; return; }
     if (SELM >= 0) { SELM = -1; marcarSel(); }
     else if (FM.q) { FM.q = ''; clearTimeout(window._b); window._b = null; render(); focoBusq(); }
   }
