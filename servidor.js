@@ -243,7 +243,7 @@ function aportarMes(mes, fecha) {
       const c = cuota_(p);
       if (c <= 0) return;
       total += c;
-      cambios.push({ id: p.id, aportado: red_(num_(p.aportado) + c) });
+      cambios.push({ id: p.id, aportado: red_(num_(p.aportado) + c), cuotas: Math.max(0, quedan_(p) - 1) });
       pm.push({ id: nuevoId_(), provision_id: p.id, fecha: fecha, tipo: 'aporte', importe: c, movimiento_id: movId, notas: 'Cuota ' + mes });
     });
     if (!total) throw new Error('No hay provisiones con cuota pendiente');
@@ -260,7 +260,7 @@ function deshacerAporte(mes) {
     const ss = ss_();
     const pm = leer_(ss, 'ProvMovs').filter(x => x.tipo === 'aporte' && x.notas === 'Cuota ' + mes);
     const provs = {}; leer_(ss, 'Provisiones').forEach(p => provs[p.id] = p);
-    upsert_('Provisiones', pm.filter(x => provs[x.provision_id]).map(x => ({ id: x.provision_id, aportado: red_(num_(provs[x.provision_id].aportado) - num_(x.importe)) })));
+    upsert_('Provisiones', pm.filter(x => provs[x.provision_id]).map(x => ({ id: x.provision_id, aportado: red_(num_(provs[x.provision_id].aportado) - num_(x.importe)), cuotas: Math.max(0, Math.round(num_(provs[x.provision_id].cuotas))) + 1 })));
     const movs = [...new Set(pm.map(x => x.movimiento_id).filter(Boolean))];
     borrarIds_('ProvMovs', pm.map(x => x.id));
     borrarIds_('Movimientos', movs);
@@ -276,7 +276,7 @@ function movProvision(id, tipo, importe, fecha, notas, movimientoId) {
     importe = num_(importe);
     const o = { id: p.id };
     if (tipo === 'aporte' || tipo === 'ajuste') o.aportado = red_(num_(p.aportado) + importe);
-    if (tipo === 'pago') { o.pagado = red_(num_(p.pagado) + importe); o.aportado = red_(num_(p.aportado) - importe); }
+    if (tipo === 'pago') { o.pagado = red_(num_(p.pagado) + importe); o.aportado = red_(num_(p.aportado) - importe); if (num_(p.cuotas) < 1) o.cuotas = 12; }   // si ya no quedaban cuotas, vuelve a empezar en 12 (se cambia en la ficha)
     upsert_('Provisiones', [o]);
     upsert_('ProvMovs', [{ id: nuevoId_(), provision_id: p.id, fecha: fecha || hoy_(), tipo: tipo, importe: importe, movimiento_id: movimientoId || '', notas: notas || '' }]);
     if (movimientoId) upsert_('Movimientos', [{ id: movimientoId, provision_id: p.id }]);
@@ -415,10 +415,12 @@ function hoy_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZ
 function nuevoId_() { return 'x' + Utilities.getUuid().replace(/-/g, '').slice(0, 10); }
 function num_(v) { const n = parseFloat(String(v === undefined || v === null ? '' : v).replace(',', '.')); return isNaN(n) ? 0 : n; }
 function red_(n) { return Math.round(n * 100) / 100; }
+/** «cuotas» = cuotas (meses) que quedan: la cuota es lo que falta repartido entre ellas. aportarMes la baja en 1. */
+function quedan_(p) { return p.cuotas === '' || p.cuotas == null ? 12 : Math.max(1, Math.round(num_(p.cuotas))); }
 function cuota_(p) {
-  const total = num_(p.total), cuotas = num_(p.cuotas) || 12, ap = num_(p.aportado);
+  const total = num_(p.total), ap = num_(p.aportado);
   if (total <= 0 || ap >= total) return 0;
-  return red_(Math.min(total / cuotas, total - ap));
+  return red_((total - ap) / quedan_(p));
 }
 function cfg_(k) { const c = leer_(ss_(), 'Config').find(x => x.clave === k); return c ? c.valor : ''; }
 function conLock_(fn) { const l = dbLock_(); l.waitLock(25000); try { return fn(); } finally { l.releaseLock(); } }   // 🗄️ con Supabase: datos frescos al cogerlo y se guardan al soltarlo

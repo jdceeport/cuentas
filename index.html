@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-<script>/*build:1797240553*/(function(){try{var B="1797240553";fetch(location.pathname,{cache:"no-cache"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/\/\*build:(\d+)\*\//);if(m&&m[1]!==B&&sessionStorage.getItem("mc_rec")!==m[1]){sessionStorage.setItem("mc_rec",m[1]);location.reload()}}).catch(function(){})}catch(e){}})();</script>
+<script>/*build:1797604715*/(function(){try{var B="1797604715";fetch(location.pathname,{cache:"no-cache"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/\/\*build:(\d+)\*\//);if(m&&m[1]!==B&&sessionStorage.getItem("mc_rec")!==m[1]){sessionStorage.setItem("mc_rec",m[1]);location.reload()}}).catch(function(){})}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -184,8 +184,8 @@ mark{background:#fde68a;color:inherit;border-radius:3px;padding:0 1px}
 .entrada .sec{background:none;border:1px solid #e5e7eb;border-radius:10px;padding:8px 14px;cursor:pointer}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="servidor.js?v=02d6e75a"></script>
-<script src="arranque.js?v=02d6e75a"></script>
+<script src="servidor.js?v=3d670f13"></script>
+<script src="arranque.js?v=3d670f13"></script>
 </head>
 <body>
 <div class="entrada" id="entrada"><div style="font-size:54px">💶</div><h1>Mis Cuentas</h1><p>Cargando…</p></div>
@@ -490,7 +490,18 @@ function totales(l) {
   l.forEach(m => { if (!computa(m)) return; const v = num(m.importe); if (esReemb(m)) g -= v; else if (v >= 0) i += v; else g += -v; });
   return { i: red(i), g: red(g), b: red(i - g), pct: i ? (i - g) / i : 0 };
 }
-function cuota(p) { const t = num(p.total), c = num(p.cuotas) || 12, a = num(p.aportado); if (t <= 0 || a >= t) return 0; return red(Math.min(t / c, t - a)); }
+/** Cuota del mes = lo que falta ÷ cuotas que quedan («cuotas» = meses que quedan; baja 1 cada vez que se aportan las del mes). */
+function quedan(p) { return p.cuotas === '' || p.cuotas == null ? 12 : Math.max(1, Math.round(num(p.cuotas))); }
+function cuota(p) { const t = num(p.total), a = num(p.aportado); if (t <= 0 || a >= t) return 0; return red((t - a) / quedan(p)); }
+/** Meses de aportación que caben antes del mes del vencimiento (empezando por este mes, o el que viene si ya se aportó). */
+function mesesHastaVto(vto) {
+  if (!vto) return 0;
+  const h = HOY(), yaAp = D.Config.some(c => c.clave === 'aporte:' + h.slice(0, 7));
+  const ini = +h.slice(0, 4) * 12 + +h.slice(5, 7) - 1 + (yaAp ? 1 : 0), fin = +vto.slice(0, 4) * 12 + +vto.slice(5, 7) - 1;
+  return Math.max(0, fin - ini);
+}
+/** Lo aportado a cada provisión en las cuotas de un mes (de ProvMovs). */
+function aporteMes(mes) { const r = {}; D.ProvMovs.filter(x => x.tipo === 'aporte' && x.notas === 'Cuota ' + mes).forEach(x => r[x.provision_id] = red((r[x.provision_id] || 0) + num(x.importe))); return r; }
 
 /* ================= Render ================= */
 function render() {
@@ -954,15 +965,17 @@ function vAnio() {
 function vProv() {
   const act = D.Provisiones.filter(p => (p.estado || 'activa') === 'activa'), otras = D.Provisiones.filter(p => (p.estado || 'activa') !== 'activa');
   const apor = red(D.Provisiones.reduce((s, p) => s + num(p.aportado), 0)), cuotaTot = red(act.reduce((s, p) => s + cuota(p), 0));
-  const mesAct = HOY().slice(0, 7), yaAp = D.Config.some(c => c.clave === 'aporte:' + mesAct);
-  let h = `<div class="kpis"><div class="kpi"><small>🐷 Apartado ahora</small><b>${eur(apor)}</b></div><div class="kpi"><small>📅 Cuota de este mes</small><b>${eur(cuotaTot)}</b></div><div class="kpi"><small>🎯 Provisiones activas</small><b>${act.length}</b></div><div class="kpi"><small>✅ Completas</small><b>${act.filter(p => cuota(p) === 0).length}</b></div></div>
-  <div class="card row sp wrap"><div>${yaAp ? `✅ <b>Ya aportaste las de ${MESES[Number(mesAct.slice(5)) - 1]}</b><div class="mut"><a href="#" onclick="event.preventDefault();deshacer('${mesAct}')">Deshacer</a></div>` : `🐷 <b>Aportar las de ${MESES[Number(mesAct.slice(5)) - 1]}</b><div class="mut">Suma las cuotas a cada provisión y apunta un único gasto de ${eur(cuotaTot)} en movimientos</div>`}</div>
-    <div class="row">${yaAp ? '' : `<button class="btn ac" onclick="aportar('${mesAct}')">Aportar ${eur(cuotaTot)}</button>`}<button class="btn" onclick="formProv()">+ Nueva</button></div></div>`;
+  const mesAct = HOY().slice(0, 7), yaAp = D.Config.some(c => c.clave === 'aporte:' + mesAct), apMes = aporteMes(mesAct);
+  const desglose = yaAp ? D.Provisiones.filter(p => apMes[p.id]).map(p => [p.concepto, apMes[p.id]]) : act.filter(p => cuota(p) > 0).map(p => [p.concepto, cuota(p)]);
+  let h = `<div class="kpis"><div class="kpi"><small>🐷 Apartado ahora</small><b>${eur(apor)}</b></div><div class="kpi"><small>📅 ${yaAp ? 'Cuota del mes que viene' : 'Cuota de este mes'}</small><b>${eur(cuotaTot)}</b></div><div class="kpi"><small>🎯 Provisiones activas</small><b>${act.length}</b></div><div class="kpi"><small>✅ Completas</small><b>${act.filter(p => cuota(p) === 0).length}</b></div></div>
+  <div class="card"><div class="row sp wrap"><div>${yaAp ? `✅ <b>Ya aportaste las de ${MESES[Number(mesAct.slice(5)) - 1]}</b><div class="mut">${eur(Object.values(apMes).reduce((s, v) => s + v, 0))} en total · <a href="#" onclick="event.preventDefault();deshacer('${mesAct}')">Deshacer</a></div>` : `🐷 <b>Aportar las de ${MESES[Number(mesAct.slice(5)) - 1]}</b><div class="mut">Suma las cuotas a cada provisión y apunta un único gasto de ${eur(cuotaTot)} en movimientos</div>`}</div>
+    <div class="row">${yaAp ? '' : `<button class="btn ac" onclick="aportar('${mesAct}')">Aportar ${eur(cuotaTot)}</button>`}<button class="btn" onclick="formProv()">+ Nueva</button></div></div>
+    ${desglose.length ? `<details class="desg" style="margin-top:8px"><summary class="mut" style="cursor:pointer">${yaAp ? 'Lo que se aportó a cada una' : 'Lo que va a cada una'} (${desglose.length})</summary>${desglose.map(x => `<div class="row sp" style="padding:4px 0;border-top:1px solid #eee;gap:8px;flex-wrap:nowrap"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(x[0])}</span><b class="imp" style="white-space:nowrap">${eur(x[1])}</b></div>`).join('')}</details>` : ''}</div>`;
   const tarjeta = p => {
     const t = num(p.total), a = num(p.aportado), pct = t ? Math.min(100, a / t * 100) : 0, c = cuota(p), d = p.vencimiento ? diasA(p.vencimiento) : null;
     return `<div class="card" style="cursor:pointer" onclick="formProv('${p.id}')"><div class="row sp"><b class="grow">${esc(p.concepto)}</b><span class="imp">${eur(a)} <span class="mut">/ ${eur(t)}</span></span></div>
       <div class="bar" style="height:10px"><i class="${a >= t && t ? '' : ''}" style="width:${pct}%;${a >= t && t ? 'background:#10b981' : ''}"></i></div>
-      <div class="row wrap" style="margin-top:6px;gap:4px">${a >= t && t ? '<span class="tag v">✅ Completa</span>' : `<span class="tag">Cuota ${eur(c)}/mes</span><span class="tag">Faltan ${eur(t - a)}</span>`}${num(p.pagado) ? `<span class="tag b">💸 Pagado ${eur(p.pagado)}</span>` : ''}${p.vencimiento ? `<span class="tag ${d !== null && d < 0 ? 'r' : d !== null && d <= 60 ? 'a' : ''}">📅 ${ff(p.vencimiento)}</span>` : ''}${(p.estado || 'activa') !== 'activa' ? `<span class="tag r">${esc(p.estado)}</span>` : ''}</div>
+      <div class="row wrap" style="margin-top:6px;gap:4px">${a >= t && t ? '<span class="tag v">✅ Completa</span>' : `${apMes[p.id] ? `<span class="tag v">✅ ${MESES[Number(mesAct.slice(5)) - 1]}: ${eur(apMes[p.id])}</span>` : ''}<span class="tag">Cuota ${eur(c)}/mes</span><span class="tag">Faltan ${eur(t - a)}</span><span class="tag">Quedan ${quedan(p)} ${quedan(p) === 1 ? 'cuota' : 'cuotas'}</span>`}${num(p.pagado) ? `<span class="tag b">💸 Pagado ${eur(p.pagado)}</span>` : ''}${p.vencimiento ? `<span class="tag ${d !== null && d < 0 ? 'r' : d !== null && d <= 60 ? 'a' : ''}">📅 ${ff(p.vencimiento)}</span>` : ''}${(p.estado || 'activa') !== 'activa' ? `<span class="tag r">${esc(p.estado)}</span>` : ''}</div>
       ${p.notas ? `<div class="mut" style="margin-top:4px">${esc(p.notas)}</div>` : ''}
       <div class="row wrap" style="margin-top:8px" onclick="event.stopPropagation()"><button class="btn sm" onclick="movProvForm('${p.id}','aporte')">＋ Aportar</button><button class="btn sm" onclick="movProvForm('${p.id}','pago')">💸 Pagar</button><button class="btn sm" onclick="histProv('${p.id}')">📜 Historial</button></div></div>`;
   };
@@ -981,18 +994,23 @@ function formProv(id) {
   const p = id ? D.Provisiones.find(x => x.id === id) : { estado: 'activa', cuotas: 12 };
   abrir(`<h3>${id ? 'Editar provisión' : 'Nueva provisión'}</h3>
     <label>Concepto</label><input id="p_con" value="${esc(p.concepto || '')}" placeholder="Seguro del coche, IBI, vacaciones...">
-    <div class="g2"><div><label>Importe total a reunir (€)</label><input id="p_tot" inputmode="decimal" value="${esc(String(p.total || '').replace('.', ','))}" oninput="cuotaPrev()"></div><div><label>En cuántos meses</label><input id="p_cuo" inputmode="numeric" value="${esc(p.cuotas || 12)}" oninput="cuotaPrev()"></div></div>
+    <div class="g2"><div><label>Importe total a reunir (€)</label><input id="p_tot" inputmode="decimal" value="${esc(String(p.total || '').replace('.', ','))}" oninput="cuotaPrev()"></div><div><label>Meses que quedan (cuotas)</label><input id="p_cuo" inputmode="numeric" value="${esc(id ? quedan(p) : 12)}" oninput="cuotaPrev()"></div></div>
+    <div class="g2"><div><label>Ya apartado (€)</label><input id="p_apo" inputmode="decimal" value="${esc(String(p.aportado || '').replace('.', ','))}" oninput="cuotaPrev()"></div><div><label>Fecha del pago (vencimiento)</label><input id="p_vto" type="date" value="${esc(p.vencimiento || '')}" onchange="cuotaPrev()"></div></div>
     <div class="mut" id="p_prev" style="margin-top:4px"></div>
-    <div class="g2"><div><label>Ya apartado (€)</label><input id="p_apo" inputmode="decimal" value="${esc(String(p.aportado || '').replace('.', ','))}"></div><div><label>Fecha del pago (vencimiento)</label><input id="p_vto" type="date" value="${esc(p.vencimiento || '')}"></div></div>
     <div class="g2"><div><label>Estado</label><select id="p_est">${[['activa', '🟢 Activa'], ['pausada', '⏸️ Pausada (no aportar)'], ['cerrada', '✔ Cerrada']].map(o => `<option value="${o[0]}" ${(p.estado || 'activa') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div><div><label>Pagado del recibo (€)</label><input id="p_pag" inputmode="decimal" value="${esc(String(p.pagado || '').replace('.', ','))}"></div></div>
     <label>Cómo aparece en el banco (opcional)</label><input id="p_cla" value="${esc(p.clave || '')}" placeholder="mapfre, linea directa, ayuntamiento... (si no, lo deduzco del concepto)">
     <label>Notas</label><textarea id="p_not" rows="2">${esc(p.notas || '')}</textarea>
     <div class="pie">${id ? `<button class="btn da" style="margin-right:auto" onclick="if(confirm('¿Borrar esta provisión y su historial?')){cerrar();borrarYa('Provisiones','${id}')}">🗑 Borrar</button>` : ''}<button class="btn" onclick="cerrar()">Cancelar</button><button class="btn ac" onclick="guardarProv('${id || ''}')">Guardar</button></div>`);
   cuotaPrev();
 }
-function cuotaPrev() { const t = num($('#p_tot').value), c = num($('#p_cuo').value) || 12; $('#p_prev').textContent = t ? 'Cuota: ' + eur(t / c) + ' al mes' : ''; }
+function cuotaPrev() {
+  const t = num($('#p_tot').value), a = num($('#p_apo').value), c = Math.max(1, Math.round(num($('#p_cuo').value) || 12)), f = red(t - a), v = $('#p_vto').value, mv = mesesHastaVto(v);
+  let h = !t ? '' : f <= 0 ? '✅ Ya está todo apartado' : `Faltan <b>${eur(f)}</b> → cuota de <b>${eur(f / c)}</b> al mes durante ${c} ${c === 1 ? 'mes' : 'meses'}`;
+  if (t && f > 0 && mv && mv !== c) h += `<br>📅 Hasta el ${ff(v)} quedan ${mv} ${mv === 1 ? 'aportación' : 'aportaciones'} (${eur(f / mv)}/mes) · <a href="#" onclick="event.preventDefault();$('#p_cuo').value=${mv};cuotaPrev()">Usar ${mv}</a>`;
+  $('#p_prev').innerHTML = h;
+}
 function guardarProv(id) {
-  const o = { concepto: $('#p_con').value.trim(), total: num($('#p_tot').value), cuotas: num($('#p_cuo').value) || 12, aportado: num($('#p_apo').value), vencimiento: $('#p_vto').value, estado: $('#p_est').value, pagado: num($('#p_pag').value), notas: $('#p_not').value.trim(), clave: $('#p_cla').value.trim() };
+  const o = { concepto: $('#p_con').value.trim(), total: num($('#p_tot').value), cuotas: Math.max(1, Math.round(num($('#p_cuo').value) || 12)), aportado: num($('#p_apo').value), vencimiento: $('#p_vto').value, estado: $('#p_est').value, pagado: num($('#p_pag').value), notas: $('#p_not').value.trim(), clave: $('#p_cla').value.trim() };
   if (!o.concepto) return toast('Pon el concepto');
   if (id) o.id = id; else o.creado = HOY();
   cerrar(); api('guardar', 'Provisiones', o).then(aplicar).then(() => toast('✅ Guardada'));
@@ -1013,7 +1031,8 @@ function okMovProv(id, tipo) {
 }
 function histProv(id) {
   const p = D.Provisiones.find(x => x.id === id), l = D.ProvMovs.filter(x => x.provision_id === id).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-  abrir(`<h3>📜 ${esc(p.concepto)}</h3>${l.length ? l.map(x => `<div class="it" style="cursor:default"><div class="ico">${x.tipo === 'pago' ? '💸' : '🐷'}</div><div class="tx"><b>${x.tipo === 'pago' ? 'Pago' : x.tipo === 'ajuste' ? 'Ajuste' : 'Aportación'}</b><span class="mut">${ff(x.fecha)}${x.notas ? ' · ' + esc(x.notas) : ''}</span></div><span class="imp">${eur(x.importe)}</span></div>`).join('') : '<div class="vacio">Sin movimientos todavía.</div>'}<div class="pie"><button class="btn" onclick="cerrar()">Cerrar</button></div>`);
+  const t = num(p.total), a = num(p.aportado);
+  abrir(`<h3>📜 ${esc(p.concepto)}</h3><div class="mut" style="margin-bottom:8px">${t && a >= t ? '✅ Completa' : `Cuota actual <b>${eur(cuota(p))}</b> al mes · faltan ${eur(t - a)} · quedan ${quedan(p)} ${quedan(p) === 1 ? 'cuota' : 'cuotas'}`}</div>${l.length ? l.map(x => `<div class="it" style="cursor:default"><div class="ico">${x.tipo === 'pago' ? '💸' : '🐷'}</div><div class="tx"><b>${x.tipo === 'pago' ? 'Pago' : x.tipo === 'ajuste' ? 'Ajuste' : /^Cuota \d{4}-\d\d$/.test(x.notas || '') ? 'Cuota de ' + MESES[Number(x.notas.slice(-2)) - 1] + ' ' + x.notas.slice(6, 10) : 'Aportación'}</b><span class="mut">${ff(x.fecha)}${x.notas && !/^Cuota \d{4}-\d\d$/.test(x.notas) ? ' · ' + esc(x.notas) : ''}</span></div><span class="imp">${eur(x.importe)}</span></div>`).join('') : '<div class="vacio">Sin movimientos todavía.</div>'}<div class="pie"><button class="btn" onclick="cerrar()">Cerrar</button></div>`);
 }
 
 /* ---------- 🛡️ Fondo de emergencia y ahorro ---------- */
